@@ -221,3 +221,14 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# planning
+thoughts.txt
+/docs/spec.md
+
+# Agents
+CLAUDE.md
+
+# misc
+.DS_Store
+.vercel
