@@ -32,19 +32,50 @@ class Stats:
     spread: float
 
 
-def stats_of(estimate: Estimate, times: Sequence[float]) -> Stats:
-    """Mix the estimate with the real times, in seconds."""
-    logs = [math.log(seconds) for seconds in times]
-    weight = ESTIMATE_PLAYERS + len(logs)
-    total = math.fsum(logs)
-    average = (ESTIMATE_PLAYERS * math.log(estimate.seconds) + total) / weight
+@dataclass(frozen=True)
+class Totals:
+    """Running totals of a puzzle's times, so its stats never need every time again."""
+
+    players: int = 0
+    sum_log: float = 0.0
+    sum_log_sq: float = 0.0
+
+    def plus(self, seconds: float) -> Totals:
+        """The totals with one more time, in seconds."""
+        value = math.log(seconds)
+        return Totals(self.players + 1, self.sum_log + value, self.sum_log_sq + value * value)
+
+
+def totals_of(times: Sequence[float]) -> Totals:
+    """Add up a list of times, in seconds."""
+    totals = Totals()
+    for seconds in times:
+        totals = totals.plus(seconds)
+    return totals
+
+
+def stats_from_totals(estimate: Estimate, totals: Totals) -> Stats:
+    """Mix the estimate with the real times, given as running totals."""
+    weight = ESTIMATE_PLAYERS + totals.players
+    average = (ESTIMATE_PLAYERS * math.log(estimate.seconds) + totals.sum_log) / weight
 
     squares = 0.0
-    if logs:
-        mean = total / len(logs)
-        squares = math.fsum((value - mean) ** 2 for value in logs)
+    if totals.players > 0:
+        # Rounding can push this a hair below zero when every time is the same.
+        squares = max(0.0, totals.sum_log_sq - totals.sum_log**2 / totals.players)
     spread = math.sqrt((ESTIMATE_PLAYERS * estimate.spread**2 + squares) / weight)
     return Stats(average=average, spread=spread)
+
+
+def stats_of(estimate: Estimate, times: Sequence[float]) -> Stats:
+    """Mix the estimate with the real times, in seconds."""
+    return stats_from_totals(estimate, totals_of(times))
+
+
+def iq_of(scores: Sequence[int]) -> int:
+    """The average of whole scores, rounded with halves going up."""
+    total = sum(scores)
+    return (2 * total + len(scores)) // (2 * len(scores))
 
 
 def score_of(stats: Stats, seconds: float) -> int:

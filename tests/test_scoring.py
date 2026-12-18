@@ -4,7 +4,14 @@ import math
 
 import pytest
 
-from backend.scoring import Estimate, score_of, stats_of, typical_seconds
+from backend.scoring import (
+    Estimate,
+    score_of,
+    stats_from_totals,
+    stats_of,
+    totals_of,
+    typical_seconds,
+)
 
 MATH = Estimate(seconds=45, spread=0.35)
 CHESS = Estimate(seconds=40, spread=0.90)
@@ -56,3 +63,21 @@ def test_scores_stay_between_60_and_160(seconds: float) -> None:
 
 def test_typical_seconds_of_the_first_math_player() -> None:
     assert typical_seconds(stats_of(MATH, [28.0])) == 43.1
+
+
+def test_totals_give_the_same_average_and_spread_as_the_times() -> None:
+    times = [12.0, 28.0, 45.0, 61.5, 200.0]
+    logs = []
+    for seconds in times:
+        logs.append(math.log(seconds))
+    mean = sum(logs) / len(logs)
+    squares = 0.0
+    for value in logs:
+        squares += (value - mean) ** 2
+    weight = 10 + len(times)
+    average = (10 * math.log(MATH.seconds) + sum(logs)) / weight
+    spread = math.sqrt((10 * MATH.spread**2 + squares) / weight)
+
+    stats = stats_from_totals(MATH, totals_of(times))
+    assert stats.average == pytest.approx(average, abs=1e-9)
+    assert stats.spread == pytest.approx(spread, abs=1e-9)

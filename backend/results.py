@@ -1,28 +1,15 @@
 """Saves finished games and compares them. It knows no game and takes every result on good faith."""
 
-from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import AfterValidator, BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field
 
 from backend import scoring
-from backend.store import MongoResultStore, Result, ResultStore, StoreUnavailable
+from backend.fields import Day, GameId, PlayerId
+from backend.store import Result, Store, StoreUnavailable, get_store
 
 router = APIRouter()
-
-
-def _real_date(value: str) -> str:
-    """Refuse days that look right but don't exist, such as 2026-02-30."""
-    date.fromisoformat(value)
-    return value
-
-
-Day = Annotated[
-    str, StringConstraints(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"), AfterValidator(_real_date)
-]
-GameId = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,29}$")]
-PlayerId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{8,64}$")]
 
 
 class EstimateIn(BaseModel):
@@ -69,16 +56,11 @@ class DayOut(BaseModel):
     games: list[GameStats]
 
 
-def get_store() -> ResultStore:
-    """Return the store to use. Tests replace this with one that lives in memory."""
-    return MongoResultStore()
-
-
-Store = Annotated[ResultStore, Depends(get_store)]
+StoreDependency = Annotated[Store, Depends(get_store)]
 
 
 @router.post("/api/results")
-def save_result(body: ResultIn, store: Store) -> DayOut:
+def save_result(body: ResultIn, store: StoreDependency) -> DayOut:
     """Save one finished game. The first result of a day, game and player stands."""
     result = Result(
         day=body.day,
@@ -97,7 +79,7 @@ def save_result(body: ResultIn, store: Store) -> DayOut:
 
 
 @router.get("/api/days/{day}")
-def read_day(day: Day, player: PlayerId, store: Store) -> DayOut:
+def read_day(day: Day, player: PlayerId, store: StoreDependency) -> DayOut:
     """Return a day as this player sees it."""
     try:
         return day_for(store, day, player)
@@ -105,29 +87,30 @@ def read_day(day: Day, player: PlayerId, store: Store) -> DayOut:
         raise HTTPException(status_code=503, detail=str(error)) from error
 
 
-def day_for(store: ResultStore, day: str, player: str) -> DayOut:
-    """Work out every game's stats from the day's results. Scores move as people play."""
-    by_game: dict[str, list[Result]] = {}
-    for result in store.results(day):
-        by_game.setdefault(result.game, []).append(result)
-    estimates = store.estimates(day, by_game)
+def day_for(store: Store, day: str, player: str) -> DayOut:
+    """Work out every game's stats from its running totals. Scores move as people play."""
+    day_games = store.day_games(day)
+    names = []
+    for day_game in day_games:
+        names.append(day_game.game)
+    mine = store.player_results(day, player, names)
 
     games = []
-    for game, results in by_game.items():
-        stats = scoring.stats_of(estimates[game], [result.seconds for result in results])
+    for day_game in day_games:
+        stats = scoring.stats_from_totals(day_game.estimate, day_game.totals)
         yours = None
-        for result in results:
-            if result.player == player:
-                yours = YourResult(
-                    seconds=result.seconds,
-                    solved=result.solved,
-                    penalty_seconds=result.penalty_seconds,
-                    score=scoring.score_of(stats, result.seconds),
-                )
+        result = mine.get(day_game.game)
+        if result is not None:
+            yours = YourResult(
+                seconds=result.seconds,
+                solved=result.solved,
+                penalty_seconds=result.penalty_seconds,
+                score=scoring.score_of(stats, result.seconds),
+            )
         games.append(
             GameStats(
-                game=game,
-                players=len(results),
+                game=day_game.game,
+                players=day_game.totals.players,
                 typical_seconds=scoring.typical_seconds(stats),
                 yours=yours,
             )
